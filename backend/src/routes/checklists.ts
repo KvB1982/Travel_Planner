@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AppContext } from "../app.js";
 import { checklistItems } from "../db/schema.js";
 import { HttpError, notFound, parseBody, requireMember, userId, uuidParam } from "../http.js";
+import { changesOf, logActivity } from "./trips.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum im Format JJJJ-MM-TT");
 const itemFields = {
@@ -111,6 +112,10 @@ export function checklistRoutes(app: FastifyInstance, ctx: AppContext): void {
     if (Object.keys(body).length === 0) throw new HttpError(400, "invalid_request", "Keine Änderung angegeben.");
     const ticked = body.done === undefined || body.done === item.done ? {} : body.done ? { doneBy: uid, doneAt: new Date() } : { doneBy: null, doneAt: null };
     const [updated] = await db.update(checklistItems).set({ ...body, ...ticked }).where(eq(checklistItems.id, item.id)).returning();
+    // Ticking off shows from the item itself; what else changed goes into the log. Private lines stay out of it.
+    const changes = changesOf(item, updated!, ["title", "quantity", "dueOn", "assignedTo", "assignedParty", "list"]);
+    if (!updated!.private && Object.keys(changes).length) await logActivity(ctx, item.tripId, uid, "todo_changed", { itemId: item.id, title: updated!.title, list: updated!.list, changes });
+    if (!updated!.private && body.done === false && item.done) await logActivity(ctx, item.tripId, uid, "todo_changed", { itemId: item.id, title: updated!.title, list: updated!.list, changes: { done: { from: true, to: false } } });
     return { item: updated, checklists: await lists(item.tripId, uid) };
   });
 
@@ -118,6 +123,7 @@ export function checklistRoutes(app: FastifyInstance, ctx: AppContext): void {
     const uid = userId(req);
     const item = await ownItem(uuidParam((req.params as { itemId: string }).itemId), uid);
     await db.delete(checklistItems).where(eq(checklistItems.id, item.id));
+    if (!item.private) await logActivity(ctx, item.tripId, uid, "todo_removed", { title: item.title, list: item.list });
     return { checklists: await lists(item.tripId, uid) };
   });
 }

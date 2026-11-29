@@ -69,6 +69,12 @@ export function currentPhase(phase: TripPhase, stay: { startDate: string | null;
   return phase;
 }
 
+/** What changed between two versions of a row, for the log: only the fields named, only where they differ. */
+export function changesOf(before: Record<string, unknown>, after: Record<string, unknown>, fields: string[]): Record<string, { from: unknown; to: unknown }> {
+  const plain = (v: unknown) => (v instanceof Date ? v.toISOString() : (v ?? null));
+  return Object.fromEntries(fields.filter((k) => k in after && JSON.stringify(plain(before[k])) !== JSON.stringify(plain(after[k]))).map((k) => [k, { from: plain(before[k]), to: plain(after[k]) }]));
+}
+
 export async function logActivity(ctx: AppContext, tripId: string, uid: string | null, type: string, payload: Record<string, unknown> = {}) {
   await ctx.db.insert(activityEvents).values({ tripId, userId: uid, type, payload });
 }
@@ -219,7 +225,10 @@ export function tripRoutes(app: FastifyInstance, ctx: AppContext): void {
     }
     const values = { ...rest, ...(voteDeadline !== undefined ? { voteDeadline: voteDeadline ? new Date(voteDeadline) : null } : {}) };
     if (Object.keys(values).length === 0) throw new HttpError(400, "invalid_request", "Keine Änderung angegeben.");
+    const [before] = await db.select().from(trips).where(eq(trips.id, tripId)).limit(1);
     const [trip] = await db.update(trips).set(values).where(eq(trips.id, tripId)).returning();
+    const changes = changesOf(before!, trip!, Object.keys(values).filter((k) => k !== "archivedFrom"));
+    if (Object.keys(changes).length) await logActivity(ctx, tripId, uid, "trip_updated", { changes });
     return { trip };
   });
 
@@ -253,6 +262,7 @@ export function tripRoutes(app: FastifyInstance, ctx: AppContext): void {
     await notTheWatchlist(tripId, "Die Merkliste hat keinen Zeitraum.");
     const body = parseBody(dateOption, req.body);
     const [option] = await db.insert(dateOptions).values({ ...body, tripId }).returning();
+    await logActivity(ctx, tripId, uid, "dates_added", { startDate: option!.startDate, endDate: option!.endDate, label: option!.label ?? null });
     return reply.code(201).send({ dateOption: option });
   });
 
@@ -264,8 +274,9 @@ export function tripRoutes(app: FastifyInstance, ctx: AppContext): void {
     const deleted = await db
       .delete(dateOptions)
       .where(and(eq(dateOptions.id, uuidParam(params.optionId)), eq(dateOptions.tripId, tripId)))
-      .returning({ id: dateOptions.id });
+      .returning();
     if (!deleted.length) throw notFound();
+    await logActivity(ctx, tripId, uid, "dates_removed", { startDate: deleted[0]!.startDate, endDate: deleted[0]!.endDate, label: deleted[0]!.label ?? null });
     return reply.code(204).send();
   });
 
