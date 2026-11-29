@@ -249,6 +249,8 @@ export interface NewsEntry {
   link: string | null;
   /** Entries with the same key close together are folded into one. */
   bundle?: string;
+  /** For folding price readings: before and after, and whether availability flipped. */
+  price?: { label: string; from: number | null; to: number | null; avail: boolean | null };
   at: Date;
 }
 
@@ -359,6 +361,7 @@ export async function news(db: Db, uid: string, since: Date, now = new Date()) {
       ...(e.zwischenstand ? { zwischenstand: e.zwischenstand } : {}),
       link: e.link !== undefined ? e.link : e.tripId ? tripLink(e.tripId) : null,
       ...(e.bundle ? { bundle: e.bundle } : {}),
+      ...(e.price ? { price: e.price } : {}),
       at: e.at,
     });
   };
@@ -546,7 +549,17 @@ export async function news(db: Db, uid: string, since: Date, now = new Date()) {
       const stay = snap.startDate && snap.endDate ? ` für ${berlinDay(snap.startDate)} bis ${berlinDay(snap.endDate)}` : "";
       const parts = [priceMoved ? `Preis ${euro(before.totalCents!)} → ${euro(snap.totalCents!)}` : null, availMoved ? (snap.available ? "wieder verfügbar" : "nicht mehr verfügbar") : null].filter(Boolean).join(", ");
       const cid = candidateOf.get(`${snap.tripId}:${listingId}`);
-      push({ at: snap.capturedAt, tripId: snap.tripId, userId: snap.capturedBy, art: "Preis", beschreibung: `${title} (${PLATFORMS[platform] ?? platform})${stay}: ${parts}`, link: cid ? candidateLink(snap.tripId!, cid) : undefined });
+      const label = `${title} (${PLATFORMS[platform] ?? platform})`;
+      push({
+        at: snap.capturedAt,
+        tripId: snap.tripId,
+        userId: snap.capturedBy,
+        art: "Preis",
+        beschreibung: `${label}${stay}: ${parts}`,
+        link: cid ? candidateLink(snap.tripId!, cid) : undefined,
+        bundle: `price:${snap.listingSourceId}`,
+        price: { label, from: priceMoved ? before.totalCents : null, to: priceMoved ? snap.totalCents : null, avail: availMoved ? snap.available : null },
+      });
     }
   }
 
@@ -565,7 +578,22 @@ function fold(entries: NewsEntry[]): NewsEntry[] {
       continue;
     }
     const mates = entries.filter((x) => !used.has(x) && x.bundle === e.bundle && x.reiseId === e.reiseId && x.wer === e.wer && Math.abs(x.at.getTime() - e.at.getTime()) < 3600_000);
-    if (mates.length < 4) {
+    if (e.bundle.startsWith("price:") && mates.length >= 2) {
+      // One check reads several stays of one advert: one line with the span before and after.
+      for (const m of mates) used.add(m);
+      const moved = mates.filter((m) => m.price?.from != null && m.price.to != null);
+      const span = (v: number[]) => (Math.min(...v) === Math.max(...v) ? euro(Math.min(...v)) : `${euro(Math.min(...v))} bis ${euro(Math.max(...v))}`);
+      const gone = mates.filter((m) => m.price?.avail === false).length;
+      const back = mates.filter((m) => m.price?.avail === true).length;
+      const parts = [
+        moved.length ? `${moved.length} Zeiträume mit neuem Preis, jetzt ${span(moved.map((m) => m.price!.to!))} (vorher ${span(moved.map((m) => m.price!.from!))})` : null,
+        gone ? `${gone} Zeiträume nicht mehr verfügbar` : null,
+        back ? `${back} Zeiträume wieder verfügbar` : null,
+      ].filter(Boolean);
+      out.push({ ...e, beschreibung: `${e.price!.label}: ${parts.join(", ")}` });
+      continue;
+    }
+    if (mates.length < 4 || e.bundle.startsWith("price:")) {
       out.push(e);
       used.add(e);
       continue;
@@ -575,7 +603,7 @@ function fold(entries: NewsEntry[]): NewsEntry[] {
     const titles = mates.map((m) => m.beschreibung.match(/„(.+?)“/)?.[1]).filter(Boolean) as string[];
     out.push({ ...e, beschreibung: `hat ${mates.length} Einträge ${kind === "todo_done" ? "auf der" : "zur"} ${listName(list!)} ${kind === "todo_done" ? "erledigt" : "hinzugefügt"}: ${shorten(titles.join(", "), 200)}` });
   }
-  return out.map(({ bundle: _b, ...rest }) => rest as NewsEntry);
+  return out.map(({ bundle: _b, price: _p, ...rest }) => rest as NewsEntry);
 }
 
 // ---------- reisen ----------

@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { listingSources, priceSnapshots, tripListings } from "../src/db/schema.js";
 import { createConnectorKey } from "../src/mcp/oauth.js";
 import { parseSince } from "../src/mcp/feed.js";
 import { testApp } from "./helpers.js";
@@ -189,6 +191,27 @@ describe("connector tools", () => {
     expect(JSON.stringify(due)).not.toContain("GEHEIM-4711");
     // Nothing went in through the connector.
     expect((await s.call("GET", `/trips/${s.tripId}/checklists`, s.owner)).body.lists.find((l: { list: string }) => l.list === "todo").total).toBe(1);
+  });
+});
+
+describe("price news", () => {
+  it("folds the stays of one check into one line", async () => {
+    const s = await setup();
+    const imported = await s.call("POST", `/trips/${s.tripId}/imports`, s.sophia, { url: "https://www.novasol.de/ferienhaeuser/XYZ123" });
+    await s.ctx.queue.idle();
+    const [c] = await s.db.select().from(tripListings).where(eq(tripListings.id, imported.body.candidateId));
+    const [src] = await s.db.select().from(listingSources).where(eq(listingSources.listingId, c!.listingId));
+    const old = new Date(Date.now() - 3 * 86_400_000);
+    const stays = [["2027-05-15", "2027-05-25"], ["2027-05-16", "2027-05-26"], ["2027-05-17", "2027-05-27"]];
+    const row = (i: number, cents: number, at: Date) => ({ listingSourceId: src!.id, tripId: s.tripId, startDate: stays[i]![0]!, endDate: stays[i]![1]!, totalCents: cents, capture: "auto" as const, capturedAt: at });
+    await s.db.insert(priceSnapshots).values([row(0, 480000, old), row(1, 490000, old), row(2, 500000, old)]);
+    const now = new Date();
+    await s.db.insert(priceSnapshots).values([row(0, 450000, now), row(1, 460000, now), row(2, 500000, now)]);
+    const c2 = await connect(s, await createConnectorKey(s.ctx, s.me, "Test"));
+    const entries = (await tool(s, c2.access, "neuigkeiten")).structuredContent.eintraege as { art: string; beschreibung: string }[];
+    const prices = entries.filter((e) => e.art === "Preis");
+    expect(prices).toHaveLength(1);
+    expect(prices[0]!.beschreibung).toMatch(/2 Zeiträume mit neuem Preis, jetzt 4\.500 € bis 4\.600 € \(vorher 4\.800 € bis 4\.900 €\)/);
   });
 });
 
