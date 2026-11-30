@@ -445,11 +445,14 @@ export function candidateRoutes(app: FastifyInstance, ctx: AppContext): void {
     if (named && !dates && stay.dateOptionId !== named) throw new HttpError(404, "not_found", "Diesen Zeitraum gibt es in der Reise nicht.");
     if (!stay.startDate || !stay.endDate) throw new HttpError(409, "no_dates", "Die Reise hat noch keinen Zeitraum. Lege zuerst einen fest.");
     const rows = await db.select().from(tripListings).where(eq(tripListings.tripId, tripId));
-    const only = (req.body as { candidateId?: unknown } | null)?.candidateId;
-    const open = rows.filter((c) => c.status !== "rejected" && (only === undefined || c.id === only));
+    // One advert (`candidateId`), a chosen few (`candidateIds`, an empty list checks none), or all.
+    const picked = parseBody(z.object({ candidateId: z.string().optional(), candidateIds: z.array(z.string()).max(200).optional() }), (req.body as object | null) ?? {});
+    const only = picked.candidateIds !== undefined ? new Set(picked.candidateIds) : picked.candidateId !== undefined ? new Set([picked.candidateId]) : null;
+    const open = rows.filter((c) => c.status !== "rejected" && (only === null || only.has(c.id)));
     const sources = open.length ? await db.select().from(listingSources).where(inArray(listingSources.listingId, open.map((c) => c.listingId))).orderBy(asc(listingSources.createdAt)) : [];
 
-    await spend(uid, "reading");
+    // Nothing asked for costs nothing.
+    if (only === null || only.size > 0) await spend(uid, "reading");
     const checks = [];
     for (const candidate of open) {
       const found = sources.find((x) => x.listingId === candidate.listingId);

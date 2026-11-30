@@ -551,6 +551,12 @@ describe("checking a whole trip", () => {
     await s.call("PATCH", `/candidates/${a}`, s.owner, { status: "rejected" });
     await s.db.update(listingSources).set({ lastFetchedAt: new Date(Date.now() - 120_000) });
     expect((await s.call("POST", `/trips/${s.tripId}/check`, s.owner)).body.checks).toHaveLength(1);
+    // A chosen list checks only those; an empty one checks none.
+    const empty = await s.call("POST", `/trips/${s.tripId}/check`, s.owner, { candidateIds: [] });
+    expect([empty.status, empty.body.checks]).toEqual([202, []]);
+    const other = (await s.call("POST", `/trips/${s.tripId}/check`, s.owner)).body.checks[0].candidateId as string;
+    const listed = (await s.call("POST", `/trips/${s.tripId}/refresh`, s.owner, { candidateIds: [a, other] })).body.checks;
+    expect(listed.map((c: { candidateId: string }) => c.candidateId)).toEqual([other]);
     const guest = await s.join("guest", "Oma");
     expect((await s.call("POST", `/trips/${s.tripId}/check`, guest)).status).toBe(403);
   });

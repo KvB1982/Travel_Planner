@@ -237,6 +237,8 @@ Stehen `"lat"` und `"lon"` in `profile.uncertain`, ist die Position nur ungefäh
   "checks": [ { "candidateId": "…", "platform": "airbnb", "mode": "server | device | skipped", "needsDevice": false, "checkUrl": "https://…" } ] }
 ```
 
+Welche Angebote: ohne Angabe alle nicht abgelehnten; `candidateId` nur dieses; `candidateIds: ["…", "…"]` nur diese (abgelehnte werden übergangen). Eine leere Liste prüft nichts und antwortet 202 mit `checks: []`, ohne das Tageskontingent zu belasten. Gilt für `/check` und `/refresh`.
+
 - `mode: "server"`: Der Server liest die Seite im Hintergrund für die Reisedaten. Das Angebot steht solange auf `importStatus: "pending"`; fertig ist es, wenn die Liste wieder `ready`, `partial` oder `failed` zeigt.
 - `mode: "device"` (`needsDevice: true`): Die Plattform gibt dem Server nichts oder zu wenig. Die App öffnet `checkUrl` und schickt die Seite an `POST /candidates/:id/capture` mit `{ "html": "…", "forTrip": true }`. `forTrip: true` sagt dem Server, dass die Seite für Zeitraum und Personen der Reise geöffnet war; nur dann gelten Preis und Verfügbarkeit für die Reise.
 - `mode: "skipped"`: in der letzten Minute schon gelesen.
