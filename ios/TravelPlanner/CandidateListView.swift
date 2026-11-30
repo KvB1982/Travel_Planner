@@ -55,6 +55,7 @@ struct CandidateListView: View {
     /// the list says so instead of showing the old state as if nothing had happened.
     @State private var evaluating: [String: Date] = [:]
     @State private var showActivity = false
+    @State private var confirmReadAll = false
     @State private var deviceCheck: TripCheck.Check?
     /// Adverts the hidden run could not read because the site wants a person; shown once the summary is closed.
     @State private var pendingVisible: [TripCheck.Check] = []
@@ -79,7 +80,8 @@ struct CandidateListView: View {
 
     @ViewBuilder
     private func row(_ candidate: CandidateSummary) -> some View {
-        CandidateRow(candidate: candidate, persons: detail?.trip.persons, evaluating: evaluating[candidate.id] != nil || model.checkingByItself.contains(candidate.id), flexible: detail?.trip.flexWindow != nil).tag(candidate.id)
+        CandidateRow(candidate: candidate, persons: detail?.trip.persons, evaluating: evaluating[candidate.id] != nil || model.checkingByItself.contains(candidate.id)
+                                  || model.readingNow == candidate.id || model.readingQueue.contains { $0.candidateId == candidate.id }, flexible: detail?.trip.flexWindow != nil).tag(candidate.id)
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if detail?.role.canEdit ?? false {
                     // Not `role: .destructive`: the row must stay until the question is answered.
@@ -397,6 +399,11 @@ struct CandidateListView: View {
                     Button("Verlauf", systemImage: "clock.arrow.circlepath") { showActivity = true }
                 }
             }
+            if detail?.role.canEdit ?? false, !onDevice.isEmpty {
+                ToolbarItem(placement: .secondaryAction) {
+                    Button("Auf diesem Gerät auslesen …", systemImage: "iphone.and.arrow.forward") { confirmReadAll = true }
+                }
+            }
             // The watchlist is personal: nobody can be invited to it.
             if detail?.role == .organizer, detail?.trip.isWatchlist != true {
                 ToolbarItem(placement: .secondaryAction) {
@@ -439,6 +446,19 @@ struct CandidateListView: View {
             TripMapView(title: detail?.trip.title ?? "Karte", candidates: visible) { selection = $0 }
         }
         .sheet(isPresented: $showCriteria) { CriteriaEditor(tripID: tripID) }
+        .alert("Auf diesem Gerät auslesen?", isPresented: $confirmReadAll) {
+            let missing = notReadYet
+            if !missing.isEmpty {
+                Button(missing.count == 1 ? "Das noch nicht gelesene" : "Die \(missing.count) noch nicht gelesenen") { readOnDevice(missing) }
+            }
+            if missing.count < onDevice.count {
+                Button(onDevice.count == 1 ? "Das Angebot neu lesen" : "Alle \(onDevice.count) neu lesen") { readOnDevice(onDevice) }
+            }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Manche Plattformen lassen nur ein Gerät auf ihre Seiten, etwa Check24 oder Airbnb. Die App öffnet diese Inserate unsichtbar nacheinander und holt Bilder, Bewertungen und Ausstattung. " +
+                 (notReadYet.isEmpty ? "Alle \(onDevice.count) sind schon gelesen." : notReadYet.count == 1 ? "1 davon ist noch nicht gelesen." : "\(notReadYet.count) davon sind noch nicht gelesen."))
+        }
         .sheet(isPresented: $showActivity) {
             ActivityView(tripID: tripID, title: detail?.trip.title ?? "Reise", candidates: candidates) { id in
                 // Back to the offers, with the one the line was about opened.
@@ -572,6 +592,23 @@ struct CandidateListView: View {
                 notice = model.message(for: error)
             }
         }
+    }
+
+    /// Offers whose advert only a device can read in full.
+    private var onDevice: [CandidateSummary] {
+        candidates.filter { $0.needsDevice == true || $0.deviceRead == false || $0.importStatus == .partial || $0.importStatus == .failed }
+    }
+
+    /// Of those, the ones not read on a device yet, or read only in part.
+    private var notReadYet: [CandidateSummary] {
+        onDevice.filter { $0.deviceRead == false || $0.importStatus == .partial || $0.importStatus == .failed }
+    }
+
+    private func readOnDevice(_ offers: [CandidateSummary]) {
+        model.readOnDevice(offers.map { .init(candidateId: $0.id, platform: $0.listing.platforms.first) })
+        notice = offers.count == 1
+            ? "Das Angebot wird jetzt im Hintergrund auf diesem Gerät gelesen. Du kannst weiterarbeiten, das Ergebnis erscheint in der Liste."
+            : "\(offers.count) Angebote werden jetzt nacheinander im Hintergrund auf diesem Gerät gelesen, etwa eine halbe Minute je Angebot. Du kannst weiterarbeiten, die Ergebnisse erscheinen in der Liste."
     }
 
     /// Offers that are not set aside, the ones a check asks about.

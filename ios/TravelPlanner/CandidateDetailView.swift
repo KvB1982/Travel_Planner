@@ -151,6 +151,26 @@ struct CandidateDetailView: View {
         }
     }
 
+    /// Reads the advert in full on this device, out of sight; the result shows on this page.
+    private func readInBackground(_ source: ListingSource?) {
+        guard let detail else { return }
+        let source = source ?? detail.sources.first
+        let further = source.map { $0.id != detail.sources.first?.id && $0.primary != true } ?? false
+        model.readOnDevice([.init(candidateId: candidateID, sourceId: further ? source?.id : nil, url: source?.url, platform: source?.platform)])
+    }
+
+    /// Where the reading on this device stands for this offer, when one was asked for.
+    @ViewBuilder private var readingStatus: some View {
+        if model.readingNow == candidateID {
+            Label("Wird gerade im Hintergrund auf diesem Gerät gelesen …", systemImage: "iphone.and.arrow.forward").font(.footnote)
+        } else if let place = model.readingQueue.firstIndex(where: { $0.candidateId == candidateID }) {
+            Label(place == 0 ? "Wird als Nächstes auf diesem Gerät gelesen." : "Wartet auf das Auslesen, \(place) vor diesem Angebot.",
+                  systemImage: "clock").font(.footnote)
+        } else if let result = model.readingResults[candidateID] {
+            Text(result).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
     /// A few words on why the marked stay leads.
     private var bestLabel: String {
         switch bestStayReason {
@@ -321,6 +341,10 @@ struct CandidateDetailView: View {
             voteSection(detail)
 
             importSection(detail, canEdit: canEdit)
+            if detail.candidate.importStatus == .ready,
+               model.readingNow == candidateID || model.readingQueue.contains(where: { $0.candidateId == candidateID }) || model.readingResults[candidateID] != nil {
+                Section { readingStatus }
+            }
 
             hintsSection(detail, canEdit: canEdit)
 
@@ -337,7 +361,7 @@ struct CandidateDetailView: View {
 
             if let reviews = detail.reviews, !reviews.isEmpty {
                 ReviewsSection(reviews: reviews, rating: profile.rating, showAll: { showReviews = true },
-                               readOnDevice: canEdit ? detail.sources.first.map { source in { captureSource = source } } : nil)
+                               readOnDevice: canEdit ? detail.sources.first.map { source in { readInBackground(source) } } : nil)
             }
 
             Section("Eckdaten") {
@@ -454,7 +478,7 @@ struct CandidateDetailView: View {
             SourcesSection(
                 detail: detail, canEdit: canEdit,
                 refresh: { perform { try await $0.refresh(candidateId: candidateID) } },
-                readOnDevice: { captureSource = $0 },
+                readOnDevice: { readInBackground($0) },
                 removeSource: { source in perform { try await $0.removeSource(candidateId: candidateID, sourceId: source.id) } },
                 search: { perform { try await $0.searchOtherPlatforms(candidateId: candidateID) } },
                 decide: { suggestion, accept in
@@ -496,6 +520,7 @@ struct CandidateDetailView: View {
                         }
                         Divider()
                         Button("Zeiträume und Preise …", systemImage: "calendar") { showStays = true }
+                        Button("Sichtbar auf diesem Gerät auslesen …", systemImage: "eye") { captureSource = detail.sources.first }
                         Button("Von Hand korrigieren …", systemImage: "pencil") { showCorrection = true }
                         Button("In andere Reise oder auf die Merkliste …", systemImage: "arrow.right.doc.on.clipboard") { showMove = true }
                         Button("Angebot löschen", systemImage: "trash", role: .destructive) { confirmDelete = true }
@@ -645,12 +670,13 @@ struct CandidateDetailView: View {
                 Label(detail.candidate.importNote ?? "Der Steckbrief ist noch unvollständig.", systemImage: "exclamationmark.circle")
                     .foregroundStyle(.orange)
                 if canEdit, let source = detail.sources.first {
-                    Button("Auf diesem Gerät auslesen", systemImage: "iphone.and.arrow.forward") {
-                        captureSource = source
-                    }
+                    Button("Auf diesem Gerät auslesen", systemImage: "iphone.and.arrow.forward") { readInBackground(source) }
+                        .disabled(model.readingNow == candidateID || model.readingQueue.contains { $0.candidateId == candidateID })
+                    readingStatus
+                    Button("Sichtbar auslesen …", systemImage: "eye") { captureSource = source }.font(.subheadline)
                 }
             } footer: {
-                Text("Die Seite wird hier in der App geöffnet. Was du dort siehst, wird an deinen Server geschickt und in den Steckbrief übersetzt.")
+                Text("Die App liest die Seite unsichtbar im Hintergrund, du kannst weiterarbeiten. „Sichtbar auslesen“ öffnet sie vor deinen Augen, etwa wenn sie eine Frage stellt oder du einen anderen Zeitraum einstellen willst.")
             }
         }
     }

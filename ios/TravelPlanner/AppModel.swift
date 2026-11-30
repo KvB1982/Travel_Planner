@@ -43,6 +43,31 @@ final class AppModel {
     /// Offers whose price for the trip is being asked for without anyone having tapped: the list shows them as busy.
     var checkingByItself: Set<String> = []
 
+    /// One advert to read in full on this device, out of sight.
+    struct DeviceReading: Hashable {
+        var candidateId: String
+        /// A further source of the offer; nil reads the leading one.
+        var sourceId: String?
+        /// The advert's address; looked up when missing.
+        var url: String?
+        var platform: String?
+    }
+
+    /// Readings someone asked for, in order. The reader out of sight works them off before anything else.
+    var readingQueue: [DeviceReading] = []
+    /// The offer being read on this device right now.
+    var readingNow: String?
+    /// How the last reading asked for ended, per offer, in a few words.
+    var readingResults: [String: String] = [:]
+
+    /// Queues adverts for a full reading on this device. An offer already waiting is not queued twice.
+    func readOnDevice(_ items: [DeviceReading]) {
+        for item in items where !readingQueue.contains(where: { $0.candidateId == item.candidateId }) && readingNow != item.candidateId {
+            readingResults[item.candidateId] = nil
+            readingQueue.append(item)
+        }
+    }
+
     /// The offers of the open trip in the order the list shows them, for stepping from one to the next.
     var offerOrder: [String] = []
 

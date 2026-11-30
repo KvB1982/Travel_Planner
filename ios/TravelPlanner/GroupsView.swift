@@ -215,6 +215,8 @@ struct BackgroundReader: ViewModifier {
             }
             .onAppear(perform: start)
             .onChange(of: model.revision) { start() }
+            // A reading asked for comes in while nothing runs: start at once. During a run it is picked up in turn.
+            .onChange(of: model.readingQueue.count) { start() }
             .onChange(of: scenePhase) { if scenePhase == .active { start() } }
     }
 
@@ -251,12 +253,21 @@ struct BackgroundReader: ViewModifier {
             let time = BackgroundTime()
             time.begin("Inserate lesen")
             defer { running = false; time.end() }
-            var sent = await readAdverts(backend)
+            var sent = await readAskedFor(backend)
+            sent += await readAdverts(backend)
             let (checked, waiting) = await checkNewOffers(backend)
             sent += checked
+            sent += await readAskedFor(backend)
             page.load(URL(string: "about:blank")!)
             // Only now: the change makes the lists reload, and that must not start this run again halfway.
             if sent > 0 { model.dataChanged() }
+            // Asked for while the last automatic step ran: picked up right after this run.
+            if !model.readingQueue.isEmpty {
+                Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    start()
+                }
+            }
             // Offers still being read get their price once the reading is through: another look in a minute.
             if waiting, followUps < 10 {
                 followUps += 1
@@ -332,59 +343,106 @@ struct BackgroundReader: ViewModifier {
         }
     }
 
+    /// How one full reading on this device ended.
+    enum Reading: Equatable {
+        case sent(pictures: Int, reviews: Int)
+        /// The page asks "bot or human?" or a cookie question: only a person may answer, on the visible page.
+        case needsPerson
+        /// The page came up empty, too thin or could not be sent.
+        case failed
+        /// Read, but with too few pictures to be worth sending for sharper photos.
+        case fewPictures
+    }
+
+    /// Reads one advert in full out of sight, with its gallery and reviews, and sends it to the server.
+    /// `sourceID` names a further source of the offer; nil is the leading one.
+    private func readOne(candidateID: String, url address: String, platform: String?, sourceID: String?,
+                         onlyPictures: Bool, backend: any TravelBackend) async -> Reading {
+        guard let url = URL(string: address) else { return .failed }
+        page.load(url)
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(500))
+            if !page.isLoading { break }
+        }
+        try? await Task.sleep(for: .seconds(2))
+        let name = platform ?? "?"
+        if await page.isChallenge() {
+            WebPage.log.info("Auslesen \(name, privacy: .public): Sicherheitsabfrage, bleibt für die Person")
+            return .needsPerson
+        }
+        if await page.isConsentWall() {
+            WebPage.log.info("Auslesen \(name, privacy: .public): Cookie-Abfrage vor dem Inserat, nichts gesendet")
+            model.askForConsent(platform: platform)
+            return .needsPerson
+        }
+        guard let captured = try? await page.capture(maxPictures: WebPage.usualPictures), captured.html.count >= 500 else { return .failed }
+        if await page.isChallenge() { return .needsPerson }
+        if captured.lean { return .failed }
+        // A reading only for sharper photos is worth sending when it brought photos; a page behind a
+        // consent or sign-in wall would bring none.
+        if onlyPictures, captured.pictures < 5 {
+            WebPage.log.info("Bilder neu einlesen \(name, privacy: .public): nur \(captured.pictures) Bilder, nicht gesendet")
+            return .fewPictures
+        }
+        do {
+            try await backend.capture(candidateId: candidateID, html: captured.html, sourceId: sourceID, forTrip: false, url: page.advertURL ?? address, dateOptionId: nil)
+            WebPage.log.info("Auslesen \(name, privacy: .public): \(captured.pictures) Bilder, \(captured.reviews) Bewertungen gesendet")
+            return .sent(pictures: captured.pictures, reviews: captured.reviews)
+        } catch {
+            return .failed
+        }
+    }
+
+    /// Readings someone asked for, from an offer or from the trip's menu: before anything the app does by itself.
+    /// Each ends with a few words for the offer's page.
+    private func readAskedFor(_ backend: any TravelBackend) async -> Int {
+        var sent = 0
+        while !model.readingQueue.isEmpty {
+            let item = model.readingQueue.removeFirst()
+            model.readingNow = item.candidateId
+            defer { model.readingNow = nil }
+            var address = item.url
+            if address == nil { address = try? await backend.candidate(item.candidateId).sources.first?.url }
+            guard let address else { model.readingResults[item.candidateId] = "Zu diesem Angebot gibt es keinen Link."; continue }
+            tried.insert(item.candidateId)
+            switch await readOne(candidateID: item.candidateId, url: address, platform: item.platform, sourceID: item.sourceId, onlyPictures: false, backend: backend) {
+            case .sent(let pictures, let reviews):
+                sent += 1
+                model.readingResults[item.candidateId] = "Auf diesem Gerät gelesen: \(pictures == 1 ? "1 Bild" : "\(pictures) Bilder") und \(reviews == 1 ? "1 Bewertung" : "\(reviews) Bewertungen"). Der Server wertet das jetzt aus, das dauert bis zu einer Minute."
+                model.dataChanged()
+            case .needsPerson:
+                model.readingResults[item.candidateId] = "Die Seite zeigt eine Sicherheits- oder Cookie-Abfrage, die nur du beantworten kannst. Öffne sie mit „Sichtbar auslesen“."
+            case .failed, .fewPictures:
+                model.readingResults[item.candidateId] = "Die Seite ließ sich im Hintergrund nicht lesen. Versuch es mit „Sichtbar auslesen“."
+            }
+        }
+        return sent
+    }
+
     /// Full readings of adverts only a device can read: new ones, and Check24 adverts due for sharper pictures.
     /// Says how many were sent.
     private func readAdverts(_ backend: any TravelBackend) async -> Int {
-        do {
-            let pending = (try? await backend.pendingReadings()) ?? []
-            var fresh = pending.filter { !tried.contains($0.candidateId) }
-            // Then adverts whose photos are only previews, once per start of the app: their gallery is read again,
-            // so the sharp versions arrive without anyone asking.
-            if !sharpened {
-                sharpened = true
-                fresh += await blurry(backend).filter { advert in !tried.contains(advert.candidateId) && !fresh.contains { $0.candidateId == advert.candidateId } }
-            }
-            guard !fresh.isEmpty else { return 0 }
-            var sent = 0
-            for advert in fresh {
-                tried.insert(advert.candidateId)
-                guard let url = URL(string: advert.url) else { continue }
-                page.load(url)
-                for _ in 0..<40 {
-                    try? await Task.sleep(for: .milliseconds(500))
-                    if !page.isLoading { break }
-                }
-                try? await Task.sleep(for: .seconds(2))
-                let platform = advert.platform ?? "?"
-                if await page.isChallenge() {
-                    WebPage.log.info("Neues Inserat \(platform, privacy: .public): Sicherheitsabfrage, bleibt für die Person")
-                    continue
-                }
-                if await page.isConsentWall() {
-                    WebPage.log.info("Hintergrund \(platform, privacy: .public): Cookie-Abfrage vor dem Inserat, nichts gesendet")
-                    model.askForConsent(platform: advert.platform)
-                    continue
-                }
-                guard let captured = try? await page.capture(maxPictures: WebPage.usualPictures), captured.html.count >= 500 else { continue }
-                if await page.isChallenge() { continue }
-                if captured.lean { continue }
-                // A reading only for sharper photos is worth sending when it brought photos; a page behind a
-                // consent or sign-in wall would bring none.
-                if sharpening.contains(advert.candidateId), captured.pictures < 5 {
-                    WebPage.log.info("Bilder neu einlesen \(platform, privacy: .public): nur \(captured.pictures) Bilder, nicht gesendet")
-                    continue
-                }
-                do {
-                    try await backend.capture(candidateId: advert.candidateId, html: captured.html, sourceId: nil, forTrip: false, url: page.advertURL ?? advert.url, dateOptionId: nil)
-                    WebPage.log.info("Neues Inserat \(platform, privacy: .public): \(captured.pictures) Bilder, \(captured.reviews) Bewertungen gesendet")
-                    sent += 1
-                    if sharpening.contains(advert.candidateId) { rereadDone(advert.candidateId) }
-                } catch {
-                    if let api = error as? APIError, api.isUnauthorized || api.code == "daily_limit" { break }
-                }
-            }
-            return sent
+        let pending = (try? await backend.pendingReadings()) ?? []
+        var fresh = pending.filter { !tried.contains($0.candidateId) }
+        // Then adverts whose photos are only previews, once per start of the app: their gallery is read again,
+        // so the sharp versions arrive without anyone asking.
+        if !sharpened {
+            sharpened = true
+            fresh += await blurry(backend).filter { advert in !tried.contains(advert.candidateId) && !fresh.contains { $0.candidateId == advert.candidateId } }
         }
+        var sent = 0
+        for advert in fresh {
+            // What someone asked for goes first, even halfway through.
+            sent += await readAskedFor(backend)
+            tried.insert(advert.candidateId)
+            let result = await readOne(candidateID: advert.candidateId, url: advert.url, platform: advert.platform, sourceID: nil,
+                                       onlyPictures: sharpening.contains(advert.candidateId), backend: backend)
+            if case .sent = result {
+                sent += 1
+                if sharpening.contains(advert.candidateId) { rereadDone(advert.candidateId) }
+            }
+        }
+        return sent
     }
 }
 
