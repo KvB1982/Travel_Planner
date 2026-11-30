@@ -325,7 +325,7 @@ export function tripRoutes(app: FastifyInstance, ctx: AppContext): void {
     const tripId = uuidParam((req.params as { tripId: string }).tripId);
     await requireMember(db, tripId, uid);
     const events = await db
-      .select({ id: activityEvents.id, type: activityEvents.type, payload: activityEvents.payload, createdAt: activityEvents.createdAt, userName: users.name })
+      .select({ id: activityEvents.id, type: activityEvents.type, payload: activityEvents.payload, createdAt: activityEvents.createdAt, userId: activityEvents.userId, userName: users.name })
       .from(activityEvents)
       .leftJoin(users, eq(users.id, activityEvents.userId))
       .where(eq(activityEvents.tripId, tripId))

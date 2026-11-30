@@ -60,7 +60,7 @@ Geplant, aber noch nicht umgesetzt: die Anmeldung per E-Mail-Link für das Web.
 | POST | `/trips/:id/date-options` | Zeitraum hinzufügen: `label`, `startDate`, `endDate`. |
 | DELETE | `/trips/:id/date-options/:optionId` | Zeitraum entfernen. |
 | POST | `/trips/:id/invites` | Einladungslink erstellen: `role`, `maxUses`, `expiresInDays`. Der Link wird nur einmal angezeigt. |
-| GET | `/trips/:id/activity` | Chronik der letzten 100 Ereignisse. |
+| GET | `/trips/:id/activity` | Chronik der letzten 100 Ereignisse: `id`, `type`, `payload`, `createdAt`, `userId` (wer es auslöste, `null` bei Ereignissen ohne Person), `userName`. |
 
 ## Angebote
 

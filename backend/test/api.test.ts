@@ -318,6 +318,9 @@ describe("working with candidates", () => {
     expect((await s.call("PATCH", `/candidates/${id}`, s.owner, { status: "vielleicht" })).status).toBe(400);
     const activity = await s.call("GET", `/trips/${s.tripId}/activity`, s.owner);
     expect(activity.body.events.map((e: { type: string }) => e.type)).toEqual(expect.arrayContaining(["trip_created", "candidate_added", "candidate_status"]));
+    // Who did it, so the app can leave out one's own doings.
+    const me = (await s.call("GET", "/me", s.owner)).body.user.id;
+    expect(activity.body.events.every((e: { userId: string }) => e.userId === me)).toBe(true);
   });
 
   it("applies manual corrections and clears the uncertain mark of edited fields", async () => {
