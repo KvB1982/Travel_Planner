@@ -18,6 +18,7 @@ import { planRoutes } from "./routes/plans.js";
 import { candidateRoutes } from "./routes/candidates.js";
 import type { AppleKeySource } from "./auth/apple.js";
 import { tripRoutes } from "./routes/trips.js";
+import { mcpRoutes } from "./mcp/server.js";
 
 export interface AppContext {
   db: Db;
@@ -105,6 +106,7 @@ export async function buildApp(deps: Omit<AppContext, "queue">, options: { logge
   checklistRoutes(app, ctx);
   planRoutes(app, ctx);
   groupRoutes(app, ctx);
+  mcpRoutes(app, ctx);
 
   app.addHook("onClose", async () => ctx.queue.idle());
   return { app, ctx };

@@ -21,6 +21,8 @@ const schema = z.object({
   APPLE_APP_ID: z.string().default("AX2SZQVU9L.com.von-bleichert.travelplanner"),
   /** Where the app can be had while it is in testing. Named on the invitation page only when set. */
   TESTFLIGHT_URL: z.string().url().optional(),
+  /** Where the read-only connector's sign-in may send the browser back to, separated by commas: the assistants allowed to connect. */
+  MCP_REDIRECT_URIS: z.string().default("https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback"),
 });
 
 export type Config = z.infer<typeof schema>;

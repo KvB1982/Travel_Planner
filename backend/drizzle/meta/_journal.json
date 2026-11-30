@@ -134,6 +134,13 @@
       "when": 1795475026797,
       "tag": "0018_perfect_mojo",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795949506914,
+      "tag": "0019_connector",
+      "breakpoints": true
     }
   ]
 }

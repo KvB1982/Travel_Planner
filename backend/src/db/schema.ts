@@ -681,3 +681,52 @@ export const groupMembers = pgTable(
   },
   (t) => [primaryKey({ columns: [t.groupId, t.userId] })],
 );
+
+/**
+ * A key for the read-only connector that assistants such as Claude use. Whoever holds it reads with the eyes
+ * of its person, and only reads. Only the hash is kept; the key is shown once, when it is made.
+ */
+export const connectorKeys = pgTable("connector_keys", {
+  id: id(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
+  createdAt: createdAt(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+});
+
+/** Programs that registered themselves for the connector's sign-in (OAuth dynamic client registration). */
+export const oauthClients = pgTable("oauth_clients", {
+  id: text("id").primaryKey(),
+  /** Hash of the client secret, for clients that asked for one. */
+  secretHash: text("secret_hash"),
+  name: text("name"),
+  redirectUris: jsonb("redirect_uris").$type<string[]>().notNull().default([]),
+  createdAt: createdAt(),
+});
+
+/** Authorization codes, access and refresh tokens of the connector. Each hangs on the key it was granted with. */
+export const oauthTokens = pgTable(
+  "oauth_tokens",
+  {
+    id: id(),
+    tokenHash: text("token_hash").notNull().unique(),
+    kind: text("kind").$type<"code" | "access" | "refresh">().notNull(),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => oauthClients.id, { onDelete: "cascade" }),
+    keyId: uuid("key_id")
+      .notNull()
+      .references(() => connectorKeys.id, { onDelete: "cascade" }),
+    /** For a code: the PKCE challenge and where it may be redeemed. */
+    codeChallenge: text("code_challenge"),
+    redirectUri: text("redirect_uri"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("oauth_tokens_key_idx").on(t.keyId)],
+);

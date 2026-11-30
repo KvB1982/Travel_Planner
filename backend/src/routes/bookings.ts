@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { AppContext } from "../app.js";
 import { bookingKinds, bookingPayments, bookings, documents, listings, tripListings, trips } from "../db/schema.js";
 import { HttpError, notFound, parseBody, requireMember, userId, uuidParam } from "../http.js";
-import { logActivity } from "./trips.js";
+import { changesOf, logActivity } from "./trips.js";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum im Format JJJJ-MM-TT");
 const localTime = z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/, "Datum oder Datum mit Uhrzeit, zum Beispiel 2027-05-15T16:00");
@@ -131,6 +131,9 @@ export function bookingRoutes(app: FastifyInstance, ctx: AppContext): void {
     if (Object.keys(body).length === 0) throw new HttpError(400, "invalid_request", "Keine Änderung angegeben.");
     const [booking] = await db.update(bookings).set(body).where(eq(bookings.id, b.id)).returning();
     await moveOn(b.tripId, booking!);
+    // The booking reference stays out of the log.
+    const changes = changesOf(b, booking!, ["title", "provider", "status", "startsAt", "endsAt", "place", "totalCents", "depositCents", "depositReturnedOn", "freeCancellationUntil", "kind", "notes"]);
+    if (Object.keys(changes).length) await logActivity(ctx, b.tripId, uid, "booking_changed", { bookingId: b.id, title: booking!.title, changes });
     return { booking, overview: await overview(b.tripId) };
   });
 

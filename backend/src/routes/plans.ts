@@ -244,6 +244,9 @@ export function planRoutes(app: FastifyInstance, ctx: AppContext): void {
     const body = parseBody(z.object({ answer: z.enum(["yes", "maybe", "no"]).nullable() }), req.body);
     if (body.answer === null) await db.delete(activityResponses).where(and(eq(activityResponses.activityId, row.id), eq(activityResponses.userId, uid)));
     else await db.insert(activityResponses).values({ activityId: row.id, userId: uid, answer: body.answer }).onConflictDoUpdate({ target: [activityResponses.activityId, activityResponses.userId], set: { answer: body.answer, updatedAt: new Date() } });
+    const all = await db.select({ answer: activityResponses.answer }).from(activityResponses).where(eq(activityResponses.activityId, row.id));
+    const n = (v: string) => all.filter((a) => a.answer === v).length;
+    await logActivity(ctx, row.tripId, uid, "activity_response", { id: row.id, title: (row as { title?: string }).title ?? null, answer: body.answer, tally: `${n("yes")}× ja, ${n("maybe")}× vielleicht, ${n("no")}× nein` });
     return { plan: await plan(row.tripId, uid) };
   });
 }
