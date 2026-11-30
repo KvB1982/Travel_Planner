@@ -54,6 +54,7 @@ struct CandidateListView: View {
     /// Offers whose page went to the server a moment ago: when it was sent. Until the server has read it,
     /// the list says so instead of showing the old state as if nothing had happened.
     @State private var evaluating: [String: Date] = [:]
+    @State private var showActivity = false
     @State private var deviceCheck: TripCheck.Check?
     /// Adverts the hidden run could not read because the site wants a person; shown once the summary is closed.
     @State private var pendingVisible: [TripCheck.Check] = []
@@ -391,6 +392,11 @@ struct CandidateListView: View {
                     Button("Gemeinsame Kasse", systemImage: "eurosign.circle") { showLedger = true }
                 }
             }
+            if detail != nil, detail?.trip.isWatchlist != true {
+                ToolbarItem(placement: .secondaryAction) {
+                    Button("Verlauf", systemImage: "clock.arrow.circlepath") { showActivity = true }
+                }
+            }
             // The watchlist is personal: nobody can be invited to it.
             if detail?.role == .organizer, detail?.trip.isWatchlist != true {
                 ToolbarItem(placement: .secondaryAction) {
@@ -433,6 +439,13 @@ struct CandidateListView: View {
             TripMapView(title: detail?.trip.title ?? "Karte", candidates: visible) { selection = $0 }
         }
         .sheet(isPresented: $showCriteria) { CriteriaEditor(tripID: tripID) }
+        .sheet(isPresented: $showActivity) {
+            ActivityView(tripID: tripID, title: detail?.trip.title ?? "Reise", candidates: candidates) { id in
+                // Back to the offers, with the one the line was about opened.
+                viewedPhase = .research
+                selection = id
+            }
+        }
         .sheet(item: $houseEditing) { book in
             HouseEditor(book: book) { changes in frame { _ = try await $0.updateHouse(tripId: tripID, changes: changes) } }
         }

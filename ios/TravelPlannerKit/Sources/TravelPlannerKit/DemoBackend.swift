@@ -630,8 +630,11 @@ public actor DemoBackend: TravelBackend {
 
     public func activity(tripId: String) async throws -> [ActivityEvent] {
         _ = try tripIndex(tripId)
-        return [ActivityEvent(id: "a-4", type: "expense_added", createdAt: .now.addingTimeInterval(-3_600), userName: "Anna", numbers: ["amountCents": 23_460]),
-                ActivityEvent(id: "a-3", type: "vote", createdAt: .now.addingTimeInterval(-86_400), userName: "Jonas"),
+        let first = order.first { details[$0]?.candidate.tripId == tripId }
+        return [ActivityEvent(id: "a-6", type: "comment", createdAt: .now.addingTimeInterval(-1_200), userName: "Anna", words: first.map { ["candidateId": $0] } ?? [:]),
+                ActivityEvent(id: "a-5", type: "vote", createdAt: .now.addingTimeInterval(-2_400), userName: "Jonas", words: (first.map { ["candidateId": $0] } ?? [:]).merging(["verdict": "maybe"]) { $1 }),
+                ActivityEvent(id: "a-4", type: "expense_added", createdAt: .now.addingTimeInterval(-3_600), userName: "Anna", numbers: ["amountCents": 23_460]),
+                ActivityEvent(id: "a-3", type: "vote", createdAt: .now.addingTimeInterval(-86_400), userName: "Anna", words: (first.map { ["candidateId": $0] } ?? [:]).merging(["verdict": "yes"]) { $1 }),
                 ActivityEvent(id: "a-2", type: "candidate_added", createdAt: .now.addingTimeInterval(-172_800), userName: "Du", words: ["platform": "airbnb"]),
                 ActivityEvent(id: "a-1", type: "trip_created", createdAt: .now.addingTimeInterval(-604_800), userName: "Du")]
     }

@@ -32,6 +32,8 @@ struct SettingsView: View {
                          : "Beim Prüfen liest die App die Inserate unsichtbar im Hintergrund, du kannst währenddessen weiterarbeiten. Nur wenn eine Seite eine Sicherheitsabfrage zeigt, blendet sie sich ein. Der Lauf braucht die geöffnete App.")
                 }
 
+                NotificationSettings()
+
                 Section {
                     Toggle("Hinweise aufgeklappt zeigen", isOn: $showWarnings)
                 } header: {
@@ -120,5 +122,50 @@ struct SettingsView: View {
         guard let path = Bundle.main.executablePath,
               let date = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { return nil }
         return date.formatted(.dateTime.day().month().year().hour().minute().locale(Locale(identifier: "de_DE")))
+    }
+}
+
+/// Notifications about what others do in one's trips, switched on as a whole and per kind.
+struct NotificationSettings: View {
+    @AppStorage(Notifier.enabledKey) private var enabled = false
+    @State private var denied = false
+
+    var body: some View {
+        Section {
+            Toggle("Mitteilungen", isOn: Binding(get: { enabled }, set: { wanted in
+                guard wanted else { enabled = false; return }
+                Task {
+                    let allowed = await Notifier.requestPermission()
+                    enabled = allowed
+                    denied = !allowed
+                    if allowed { Notifier.caughtUp() }
+                }
+            }))
+            if enabled {
+                ForEach(ActivityCategory.allCases) { kind in
+                    CategoryToggle(kind: kind)
+                }
+            }
+        } header: {
+            Text("Neuigkeiten")
+        } footer: {
+            Text(denied
+                 ? "iOS erlaubt der App keine Mitteilungen. Du kannst sie in den Einstellungen von iOS unter „Mitteilungen“ für Travel Planner einschalten."
+                 : "Die App meldet, was andere in euren Reisen tun, etwa ein neues Angebot oder eine Stimme. Eigene Aktionen meldet sie nicht. Wann sie nachsieht, bestimmt iOS: oft nach einer Viertelstunde, manchmal erst nach einigen Stunden.")
+        }
+    }
+}
+
+private struct CategoryToggle: View {
+    let kind: ActivityCategory
+    @AppStorage private var on: Bool
+
+    init(kind: ActivityCategory) {
+        self.kind = kind
+        _on = AppStorage(wrappedValue: [.offers, .votes, .comments, .decision].contains(kind), Notifier.key(kind))
+    }
+
+    var body: some View {
+        Toggle(kind.label, isOn: $on)
     }
 }

@@ -10,6 +10,11 @@ struct TravelPlannerApp: App {
             RootView()
                 .environment(model)
         }
+        // iOS wakes the app now and then to look for news in the trips; see Notifier.
+        .backgroundTask(.appRefresh(Notifier.refreshID)) {
+            await Notifier.check(model)
+            await Notifier.schedule()
+        }
     }
 }
 
@@ -30,7 +35,8 @@ struct RootView: View {
         .onOpenURL { model.open($0) }
         // Links shared through the extension arrive while the app is in the background.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.dataChanged() }
+            if phase == .active { model.dataChanged(); Notifier.caughtUp() }
+            if phase == .background { Notifier.caughtUp(); Notifier.schedule() }
         }
     }
 }

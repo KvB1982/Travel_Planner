@@ -1353,4 +1353,21 @@ final class Check24PictureTests: XCTestCase {
         offer.status = .rejected
         XCTAssertFalse(offer.wantsFirstCheck)
     }
+
+    func testActivityNewsAndSentences() {
+        let seen = Date(timeIntervalSince1970: 1_000)
+        let vote = ActivityEvent(id: "1", type: "vote", createdAt: Date(timeIntervalSince1970: 2_000), userName: "Anna", words: ["candidateId": "c1", "verdict": "yes"])
+        let mine = ActivityEvent(id: "2", type: "candidate_added", createdAt: Date(timeIntervalSince1970: 3_000), userName: "Kristian", words: ["platform": "check24"])
+        let old = ActivityEvent(id: "3", type: "comment", createdAt: Date(timeIntervalSince1970: 500), userName: "Anna")
+        let money = ActivityEvent(id: "4", type: "expense_added", createdAt: Date(timeIntervalSince1970: 2_500), userName: "Jonas")
+        let fresh = ActivityNews.fresh([mine, vote, old, money], after: seen, userId: nil, userName: "Kristian", categories: [.votes, .comments])
+        XCTAssertEqual(fresh.map(\.id), ["1"])
+        XCTAssertEqual(vote.sentence(offer: "Casa Olivia"), "hat für „Casa Olivia“ mit Ja gestimmt")
+        XCTAssertEqual(vote.sentence(offer: nil), "hat abgestimmt")
+        XCTAssertEqual(mine.category, .offers)
+        XCTAssertEqual(money.category, .money)
+        var byId = vote; byId.userId = "u1"
+        XCTAssertTrue(byId.isBy(userId: "u1", name: "Someone else"))
+        XCTAssertFalse(byId.isBy(userId: "u2", name: "Anna"))
+    }
 }
