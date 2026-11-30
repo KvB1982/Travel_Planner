@@ -1333,4 +1333,24 @@ final class Check24PictureTests: XCTestCase {
         XCTAssertEqual(PictureQuality.check24Kind(own), .hotel)
         XCTAssertEqual(PictureQuality.check24Selection([group, city, own], limit: 10), [own])
     }
+
+    func testWhichOffersLackAPriceForTheTrip() {
+        let listing = ListingSummary(id: "l")
+        var offer = CandidateSummary(id: "c", importStatus: .partial, addedBy: "a", listing: listing)
+        XCTAssertTrue(offer.lacksTripPrice)
+        XCTAssertTrue(offer.wantsFirstCheck)
+        offer.emptyCheckAt = .now
+        XCTAssertTrue(offer.lacksTripPrice)
+        XCTAssertFalse(offer.wantsFirstCheck)
+        offer.emptyCheckAt = nil
+        offer.importStatus = .pending
+        XCTAssertFalse(offer.lacksTripPrice)
+        offer.importStatus = .ready
+        offer.price = PriceSummary(totalCents: 100_000, forThisTrip: true)
+        XCTAssertFalse(offer.lacksTripPrice)
+        offer.price = PriceSummary(totalCents: 100_000, forThisTrip: false)
+        XCTAssertTrue(offer.lacksTripPrice)
+        offer.status = .rejected
+        XCTAssertFalse(offer.wantsFirstCheck)
+    }
 }

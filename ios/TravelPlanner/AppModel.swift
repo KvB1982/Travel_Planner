@@ -37,6 +37,12 @@ final class AppModel {
 
     func dataChanged() { revision += 1 }
 
+    /// A reading on this device is running: the list's price check or the reader out of sight.
+    /// Only one of them uses the platforms' pages at a time.
+    var readingOnDevice = false
+    /// Offers whose price for the trip is being asked for without anyone having tapped: the list shows them as busy.
+    var checkingByItself: Set<String> = []
+
     /// The offers of the open trip in the order the list shows them, for stepping from one to the next.
     var offerOrder: [String] = []
 

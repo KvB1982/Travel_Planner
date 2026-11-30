@@ -78,7 +78,7 @@ struct CandidateListView: View {
 
     @ViewBuilder
     private func row(_ candidate: CandidateSummary) -> some View {
-        CandidateRow(candidate: candidate, persons: detail?.trip.persons, evaluating: evaluating[candidate.id] != nil, flexible: detail?.trip.flexWindow != nil).tag(candidate.id)
+        CandidateRow(candidate: candidate, persons: detail?.trip.persons, evaluating: evaluating[candidate.id] != nil || model.checkingByItself.contains(candidate.id), flexible: detail?.trip.flexWindow != nil).tag(candidate.id)
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if detail?.role.canEdit ?? false {
                     // Not `role: .destructive`: the row must stay until the question is answered.
@@ -446,14 +446,16 @@ struct CandidateListView: View {
         .fullScreenCover(isPresented: $showCompare) {
             CompareView(candidates: candidates, persons: detail?.trip.persons)
         }
-        // An alert, so both answers are always on screen; a popover would hide "Abbrechen".
+        // An alert, so every answer is always on screen; a popover would hide "Abbrechen".
         .alert("Verfügbarkeit und Preise prüfen?", isPresented: $confirmCheck) {
+            let missing = withoutPrice
+            if !missing.isEmpty && missing.count < open.count {
+                Button(missing.count == 1 ? "Nur das Angebot ohne Preis" : "Nur die \(missing.count) Angebote ohne Preis") { checkAll(only: missing.map(\.id)) }
+            }
+            Button(open.count == 1 ? "Das Angebot prüfen" : "Alle \(open.count) Angebote prüfen") { checkAll(only: nil) }
             Button("Abbrechen", role: .cancel) {}
-            Button("Jetzt prüfen") { checkAll() }
         } message: {
-            Text(showCheckRun
-                 ? "Alle Angebote werden für den Zeitraum und die Gäste dieser Reise neu abgefragt. Inserate, die der Server nicht lesen kann, öffnet die App danach kurz nacheinander selbst. Das dauert etwa eine Viertelminute je Angebot."
-                 : "Alle Angebote werden für den Zeitraum und die Gäste dieser Reise neu abgefragt, im Hintergrund. Du kannst währenddessen weiterarbeiten, die App muss nur geöffnet bleiben. Das dauert etwa eine Viertelminute je Angebot.")
+            Text(checkQuestion)
         }
         .sheet(item: $deviceCheck, onDismiss: nextDeviceCheck) { check in
             let url = check.checkUrl ?? ""
@@ -559,14 +561,32 @@ struct CandidateListView: View {
         }
     }
 
-    /// Has the server check every offer for the trip's dates and party, then reads on this device what the
-    /// server cannot see, one advert after the other.
-    private func checkAll() {
+    /// Offers that are not set aside, the ones a check asks about.
+    private var open: [CandidateSummary] { candidates.filter { $0.status != .rejected } }
+
+    /// Offers with nothing known yet for the trip's dates.
+    private var withoutPrice: [CandidateSummary] { open.filter(\.lacksTripPrice) }
+
+    private var checkQuestion: String {
+        let missing = withoutPrice.count
+        var text = missing == 0 ? "Alle Angebote haben schon einen Preis für euren Zeitraum. Neu prüfen lohnt sich, wenn sich Preise geändert haben könnten."
+            : missing == open.count ? "Noch kein Angebot hat einen Preis für euren Zeitraum."
+            : missing == 1 ? "1 Angebot hat noch keinen Preis für euren Zeitraum. Du kannst nur dieses prüfen oder alle neu."
+            : "\(missing) Angebote haben noch keinen Preis für euren Zeitraum. Du kannst nur diese prüfen oder alle neu."
+        text += showCheckRun
+            ? " Was der Server nicht lesen kann, öffnet die App danach nacheinander selbst, etwa eine Viertelminute je Angebot."
+            : " Die App liest im Hintergrund, etwa eine Viertelminute je Angebot. Wechselst du in eine andere App, wird das laufende Angebot fertig gelesen und der Rest beim Zurückkommen."
+        return text
+    }
+
+    /// Has the server check the offers for the trip's dates and party, all or only those named, then reads on
+    /// this device what the server cannot see, one advert after the other.
+    private func checkAll(only: [String]?) {
         guard let backend = model.backend else { return }
-        checking = "alle Angebote"
+        checking = only.map { $0.count == 1 ? "1 Angebot" : "\($0.count) Angebote" } ?? "alle Angebote"
         Task {
             do {
-                let result = try await backend.checkTrip(tripId: tripID, dateOptionId: periodID)
+                let result = try await backend.checkTrip(tripId: tripID, dateOptionId: periodID, only: only)
                 // Every offer of the run shows a moving sign from now on: those the server reads, and those waiting
                 // for this device, until their result is in.
                 for check in result.checks where check.mode == "server" || check.wantsDevice { evaluating[check.candidateId] = .now }
@@ -598,6 +618,11 @@ struct CandidateListView: View {
     private func readOutOfSight(_ checks: [TripCheck.Check], backend: any TravelBackend) async {
         var done = 0, withoutDates = 0, failed = 0
         var needsPerson: [TripCheck.Check] = []
+        // A switch to another app does not cut a page off halfway; the rest goes on when the app is back.
+        let time = BackgroundTime()
+        time.begin("Preise prüfen")
+        model.readingOnDevice = true
+        defer { time.end(); model.readingOnDevice = false }
         for (index, check) in checks.enumerated() {
             checking = "\(index + 1) von \(checks.count)"
             guard let address = check.checkUrl, let url = URL(string: address) else { failed += 1; evaluating[check.candidateId] = nil; continue }

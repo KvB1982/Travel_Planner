@@ -198,6 +198,10 @@ struct BackgroundReader: ViewModifier {
     @State private var sharpened = false
     /// The adverts read again only for sharper photos.
     @State private var sharpening: Set<String> = []
+    /// Offers whose first price check for their trip was started by this app since it started.
+    @State private var priceTried: Set<String> = []
+    /// Further runs scheduled while offers were still being read, so their price follows without a tap.
+    @State private var followUps = 0
 
     func body(content: Content) -> some View {
         content
@@ -240,10 +244,98 @@ struct BackgroundReader: ViewModifier {
     }
 
     private func start() {
-        guard !running, !model.isDemo, let backend = model.backend else { return }
+        guard !running, !model.readingOnDevice, !model.isDemo, let backend = model.backend else { return }
         running = true
         Task {
-            defer { running = false }
+            // Switching to another app finishes the page at hand; the rest follows when the app is back.
+            let time = BackgroundTime()
+            time.begin("Inserate lesen")
+            defer { running = false; time.end() }
+            var sent = await readAdverts(backend)
+            let (checked, waiting) = await checkNewOffers(backend)
+            sent += checked
+            page.load(URL(string: "about:blank")!)
+            // Only now: the change makes the lists reload, and that must not start this run again halfway.
+            if sent > 0 { model.dataChanged() }
+            // Offers still being read get their price once the reading is through: another look in a minute.
+            if waiting, followUps < 10 {
+                followUps += 1
+                Task {
+                    try? await Task.sleep(for: .seconds(60))
+                    start()
+                }
+            }
+        }
+    }
+
+    /// The first price for the trip, asked for without a tap: offers that have none yet and were never checked
+    /// in vain. Server platforms are read by the server; the others here, out of sight, for the trip's dates.
+    /// At most ten offers per trip and run, each once per start of the app. Says how many pages this device sent
+    /// and whether offers are still being read and will want their price later.
+    private func checkNewOffers(_ backend: any TravelBackend) async -> (sent: Int, waiting: Bool) {
+        var sent = 0, waiting = false
+        for trip in ((try? await backend.trips()) ?? []) where trip.status != .archived && !trip.isWatchlist && trip.role != .guest {
+            guard let offers = try? await backend.candidates(tripId: trip.id) else { continue }
+            if offers.contains(where: { ($0.importStatus == .pending || $0.deviceRead == false) && $0.price?.forThisTrip != true }) { waiting = true }
+            let ids = offers.filter { $0.wantsFirstCheck && !priceTried.contains($0.id) }.prefix(10).map(\.id)
+            guard !ids.isEmpty else { continue }
+            priceTried.formUnion(ids)
+            model.checkingByItself.formUnion(ids)
+            let result: TripCheck
+            do {
+                result = try await backend.checkTrip(tripId: trip.id, dateOptionId: nil, only: Array(ids))
+            } catch {
+                model.checkingByItself.subtract(ids)
+                if let api = error as? APIError, api.isUnauthorized || api.code == "daily_limit" { break }
+                continue
+            }
+            WebPage.log.info("Neue Angebote: \(ids.count) ohne Preis geprüft, \(result.checks.filter(\.wantsDevice).count) auf dem Gerät")
+            // The server's share runs on its own; the list shows those offers as being read once it reloads.
+            for check in result.checks where !check.wantsDevice { model.checkingByItself.remove(check.candidateId) }
+            model.dataChanged()
+            for check in result.checks where check.wantsDevice {
+                if await readForTrip(check, backend: backend) { sent += 1 }
+                model.checkingByItself.remove(check.candidateId)
+            }
+            // Anything the answer left out is not being checked.
+            model.checkingByItself.subtract(ids)
+        }
+        return (sent, waiting)
+    }
+
+    /// Opens one advert for the trip's dates out of sight and sends it as a price check. Pages that ask a
+    /// question only a person may answer are left alone.
+    private func readForTrip(_ check: TripCheck.Check, backend: any TravelBackend) async -> Bool {
+        guard let address = check.checkUrl, let url = URL(string: address) else { return false }
+        page.load(url)
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(500))
+            if !page.isLoading { break }
+        }
+        try? await Task.sleep(for: .seconds(2))
+        let platform = check.platform ?? "?"
+        if await page.isChallenge() { return false }
+        if await page.isConsentWall() {
+            model.askForConsent(platform: check.platform)
+            return false
+        }
+        await page.waitForPrice()
+        if await page.lacksDates() { return false }
+        guard let captured = try? await page.capture(quick: true), captured.html.count >= 500, !captured.lean else { return false }
+        if await page.isChallenge() { return false }
+        do {
+            try await backend.capture(candidateId: check.candidateId, html: captured.html, sourceId: nil, forTrip: true, url: address, dateOptionId: nil)
+            WebPage.log.info("Neues Angebot \(platform, privacy: .public): Preis für den Reisezeitraum gelesen")
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Full readings of adverts only a device can read: new ones, and Check24 adverts due for sharper pictures.
+    /// Says how many were sent.
+    private func readAdverts(_ backend: any TravelBackend) async -> Int {
+        do {
             let pending = (try? await backend.pendingReadings()) ?? []
             var fresh = pending.filter { !tried.contains($0.candidateId) }
             // Then adverts whose photos are only previews, once per start of the app: their gallery is read again,
@@ -252,7 +344,7 @@ struct BackgroundReader: ViewModifier {
                 sharpened = true
                 fresh += await blurry(backend).filter { advert in !tried.contains(advert.candidateId) && !fresh.contains { $0.candidateId == advert.candidateId } }
             }
-            guard !fresh.isEmpty else { return }
+            guard !fresh.isEmpty else { return 0 }
             var sent = 0
             for advert in fresh {
                 tried.insert(advert.candidateId)
@@ -291,9 +383,7 @@ struct BackgroundReader: ViewModifier {
                     if let api = error as? APIError, api.isUnauthorized || api.code == "daily_limit" { break }
                 }
             }
-            page.load(URL(string: "about:blank")!)
-            // Only now: the change makes the lists reload, and that must not start this run again halfway.
-            if sent > 0 { model.dataChanged() }
+            return sent
         }
     }
 }

@@ -333,6 +333,19 @@ public struct CandidateSummary: Codable, Identifiable, Hashable, Sendable {
     /// False while the advert still waits for a device to read it.
     public var deviceRead: Bool?
 
+    /// Nothing is known yet about this offer for the trip's dates: no price for them, and not marked as taken.
+    /// An offer still being read is not counted: its first reading may bring the price. One read only in part,
+    /// such as an advert the server cannot open, is: a check for the dates is how it gets its price.
+    public var lacksTripPrice: Bool {
+        importStatus != .pending && price?.forThisTrip != true && !isUnavailable
+    }
+
+    /// Worth checking without being asked: it lacks a price for the trip and no check has come back empty for it.
+    /// An offer a check could not price waits for the person, so the app does not ask the same page over and over.
+    public var wantsFirstCheck: Bool {
+        lacksTripPrice && emptyCheckAt == nil && availabilityCheckedAt == nil && status != .rejected
+    }
+
     /// The offer cannot be booked for the trip's dates, as far as the last check knows.
     public var isUnavailable: Bool {
         availability == "unavailable" || (price?.forThisTrip == true && price?.available == false)

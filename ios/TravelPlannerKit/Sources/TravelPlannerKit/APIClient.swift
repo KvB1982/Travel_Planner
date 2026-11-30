@@ -134,7 +134,8 @@ public protocol TravelBackend: Sendable {
     /// `url` is the address the page was read from, so the server can tell which dates it was opened for.
     func capture(candidateId: String, html: String, sourceId: String?, forTrip: Bool, url: String?, dateOptionId: String?) async throws
     /// Checks every offer of the trip for its dates and party. Tells which offers a device has to read.
-    func checkTrip(tripId: String, dateOptionId: String?) async throws -> TripCheck
+    /// `only` names the offers to check; nil checks every open offer of the trip.
+    func checkTrip(tripId: String, dateOptionId: String?, only: [String]?) async throws -> TripCheck
     /// Starts the search for the same house on other platforms. Costs money on the server, so only on request.
     func searchOtherPlatforms(candidateId: String) async throws
     /// Confirms or dismisses a page the search suggested.
@@ -797,9 +798,14 @@ public struct APIClient: TravelBackend {
         return try await send("POST", "/trips/\(tripId.pathEscaped)/imports", body: Body(url: url, html: page))
     }
 
-    public func checkTrip(tripId: String, dateOptionId: String?) async throws -> TripCheck {
-        struct Body: Encodable { var dateOptionId: String? }
-        return try await send("POST", "/trips/\(tripId.pathEscaped)/refresh", body: dateOptionId.map { Body(dateOptionId: $0) })
+    public func checkTrip(tripId: String, dateOptionId: String?, only: [String]?) async throws -> TripCheck {
+        // Fields left out stay out of the body: a server that does not know `candidateIds` checks every offer.
+        struct Body: Encodable { var dateOptionId: String?; var candidateIds: [String]? }
+        let body = dateOptionId == nil && only == nil ? nil : Body(dateOptionId: dateOptionId, candidateIds: only)
+        var result: TripCheck = try await send("POST", "/trips/\(tripId.pathEscaped)/refresh", body: body)
+        // Should the server have checked more than asked, only the offers asked for are read on this device.
+        if let only { result.checks = result.checks.filter { only.contains($0.candidateId) } }
+        return result
     }
 
     public func capture(candidateId: String, html: String, sourceId: String?, forTrip: Bool, url: String?, dateOptionId: String?) async throws {
@@ -913,6 +919,10 @@ public extension TravelBackend {
     }
 
     func checkTrip(tripId: String) async throws -> TripCheck {
-        try await checkTrip(tripId: tripId, dateOptionId: nil)
+        try await checkTrip(tripId: tripId, dateOptionId: nil, only: nil)
+    }
+
+    func checkTrip(tripId: String, dateOptionId: String?) async throws -> TripCheck {
+        try await checkTrip(tripId: tripId, dateOptionId: dateOptionId, only: nil)
     }
 }

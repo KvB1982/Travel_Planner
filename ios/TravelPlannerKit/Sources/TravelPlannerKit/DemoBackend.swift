@@ -919,8 +919,8 @@ public actor DemoBackend: TravelBackend {
         return ImportResult(candidateId: id, duplicate: false, platform: platform)
     }
 
-    public func checkTrip(tripId: String, dateOptionId: String?) async throws -> TripCheck {
-        let offers = order.compactMap { details[$0] }.filter { $0.candidate.tripId == tripId && $0.candidate.status != .rejected }
+    public func checkTrip(tripId: String, dateOptionId: String?, only: [String]?) async throws -> TripCheck {
+        let offers = order.compactMap { details[$0] }.filter { $0.candidate.tripId == tripId && $0.candidate.status != .rejected && (only?.contains($0.candidate.id) ?? true) }
         for offer in offers { try await refresh(candidateId: offer.candidate.id) }
         return TripCheck(checks: offers.map { offer in
             let source = offer.sources.first
