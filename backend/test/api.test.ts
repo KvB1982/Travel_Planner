@@ -1066,6 +1066,27 @@ describe("pictures two hotels share", () => {
 });
 
 describe("short links of a portal", () => {
+  it("refuses a short link that leads to a sign-in page", async () => {
+    const s = await setup({ fetcher: async (url) => page(fixture("novasol.html"), { finalUrl: url.includes("c.24.de") ? "https://accounts.check24.com/login?x=1" : url }) });
+    const res = await s.importLink("https://c.24.de/pr/EW34NP");
+    expect([res.status, res.body.error.code]).toEqual([422, "login_page"]);
+  });
+
+  it("takes the platform from where the device landed when the server cannot follow the link", async () => {
+    // The short link leads on only by script: the server stays on it.
+    const s = await setup({ fetcher: async (url) => page(fixture("novasol.html"), { finalUrl: url }) });
+    const first = await s.importLink("https://hmwy.onelink.me/abc123");
+    expect(first.body.platform).toBe("other");
+    await s.ctx.queue.idle();
+    await s.call("POST", `/candidates/${first.body.candidateId}/capture`, s.owner, { html: fixture("novasol.html"), url: "https://www.fewo-direkt.de/ferienwohnung-ferienhaus/p2012391a?chkin=2027-08-14" });
+    await s.ctx.queue.idle();
+    const detail = await s.call("GET", `/candidates/${first.body.candidateId}`, s.owner);
+    expect(detail.body.sources[0]).toMatchObject({ platform: "vrbo" });
+    const check = (await s.call("POST", `/trips/${s.tripId}/check`, s.owner, {})).body.checks[0];
+    expect(check).toMatchObject({ platform: "vrbo", mode: "device" });
+    expect(check.checkUrl).toContain("startDate=");
+  });
+
   it("gives a source its platform once its short link resolves", async () => {
     const short = "https://c.24.de/pr/AbC123";
     const target = "https://urlaub.check24.de/suche/hotelinformation?hotelId=5429&departureDate=2027-05-15&returnDate=2027-05-30&days=11-15&roomAllocation=A-A-7-11&pageArea=package";

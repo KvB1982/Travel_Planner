@@ -1,6 +1,6 @@
 import type { ListingKind } from "./profile.js";
 
-export type Platform = "airbnb" | "vrbo" | "novasol" | "check24" | "casamundo" | "booking" | "other";
+export type Platform = "airbnb" | "vrbo" | "novasol" | "check24" | "casamundo" | "booking" | "holidu" | "other";
 
 export interface Stay {
   startDate: string | null;
@@ -72,7 +72,17 @@ function hostMatches(host: string, ...names: string[]): boolean {
   return names.some((n) => host === n || host.endsWith(`.${n}`) || host.startsWith(`${n}.`) || host.includes(`.${n}.`));
 }
 
-const SHORT_LINK_HOSTS = [/\.onelink\.me$/, /^abnb\.me$/, /^t\.vrbo\.io$/, /^bit\.ly$/, /^tinyurl\.com$/, /\.app\.link$/, /\.page\.link$/, /^c\.24\.de$/];
+const SHORT_LINK_HOSTS = [/\.onelink\.me$/, /^abnb\.me$/, /^t\.vrbo\.io$/, /^bit\.ly$/, /^tinyurl\.com$/, /\.app\.link$/, /\.page\.link$/, /^c\.24\.de$/, /^link\.holidu\.com$/, /\.go\.link$/];
+
+/** A sign-in page, where a short link leads when the platform wants a login first. Not an advert. */
+export function isLoginPage(raw: string): boolean {
+  try {
+    const { hostname, pathname } = new URL(raw);
+    return /^(accounts?|login|auth|signin|sso)\./i.test(hostname) || /\/(login|log-in|signin|sign-in|anmelden|anmeldung|einloggen)(\/|$)/i.test(pathname);
+  } catch {
+    return false;
+  }
+}
 
 export function isShortLinkHost(host: string): boolean {
   return SHORT_LINK_HOSTS.some((re) => re.test(host));
@@ -80,7 +90,7 @@ export function isShortLinkHost(host: string): boolean {
 
 /** Some app short links carry the real target as a parameter; use it without a network call. */
 export function embeddedTarget(url: URL): string | null {
-  for (const key of ["deep_link_value", "af_web_dp", "af_dp", "$fallback_url", "link"]) {
+  for (const key of ["deep_link_value", "af_web_dp", "af_dp", "$fallback_url", "adj_redirect", "link"]) {
     const v = url.searchParams.get(key);
     if (v && /^https?:\/\//i.test(v)) return v;
   }
@@ -106,8 +116,8 @@ function analyzeAirbnb(url: URL): Partial<LinkInfo> | null {
 }
 
 function analyzeVrbo(url: URL): Partial<LinkInfo> | null {
-  // /ferienwohnung-ferienhaus/p5212122, /p5212122vb, /1234567ha
-  const m = /\/p?(\d{5,})(vb|ha)?(?:\/|$)/.exec(url.pathname);
+  // /ferienwohnung-ferienhaus/p5212122, /p5212122vb, /1234567ha, /p2012391a
+  const m = /\/p?(\d{5,})(vb|ha|[a-z])?(?:\/|$)/.exec(url.pathname);
   if (!m) return null;
   const p = url.searchParams;
   const stay: Stay = {
@@ -265,6 +275,24 @@ function analyzeBooking(url: URL): Partial<LinkInfo> | null {
   return { platform: "booking", externalId: `${m[1]}/${m[2]}`, canonicalUrl: `https://${url.host}${url.pathname}`, kind: "hotel", stay };
 }
 
+/** Holidu and the sites it runs under its own brands (fincamallorca.de and others): /d/<number>?checkin&checkout&adults&children&childrenAges. */
+const HOLIDU_HOSTS = ["holidu", "fincamallorca", "fincaspanien", "ferienwohnungen-mallorca", "fincaibiza"];
+function analyzeHolidu(url: URL): Partial<LinkInfo> | null {
+  const m = /\/d\/(\d{5,})(?:\/|$)/.exec(url.pathname);
+  if (!m) return null;
+  const p = url.searchParams;
+  const childAges = (p.get("childrenAges") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n >= 0);
+  const stay = withNights({
+    ...emptyStay(),
+    startDate: isoDate(p.get("checkin")),
+    endDate: isoDate(p.get("checkout")),
+    adults: int(p.get("adults")),
+    children: int(p.get("children")) ?? (childAges.length || null),
+    childAges,
+  });
+  return { platform: "holidu", externalId: m[1]!, canonicalUrl: `https://${url.host}/d/${m[1]}`, kind: "vacation_home", stay };
+}
+
 export function analyzeLink(raw: string): LinkInfo {
   const url = new URL(raw.trim());
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Only http and https links are supported.");
@@ -277,6 +305,7 @@ export function analyzeLink(raw: string): LinkInfo {
   else if (hostMatches(host, "check24")) found = analyzeCheck24(url);
   else if (hostMatches(host, "casamundo", "hometogo")) found = analyzeCasamundo(url);
   else if (hostMatches(host, "booking")) found = analyzeBooking(url);
+  else if (hostMatches(host, ...HOLIDU_HOSTS)) found = analyzeHolidu(url);
 
   const base: LinkInfo = {
     platform: "other",
@@ -368,6 +397,18 @@ export function urlForStay(info: LinkInfo, stay: Pick<Stay, "startDate" | "endDa
         const ages = Array.from({ length: children }, (_, i) => (known.length === children ? known[i]! : "10"));
         p.set("roomAllocation", [...Array.from({ length: stay.adults }, () => "A"), ...ages].join("-"));
       }
+      break;
+    }
+    case "holidu": {
+      p.set("checkin", stay.startDate);
+      p.set("checkout", stay.endDate);
+      if (stay.adults !== null) p.set("adults", String(stay.adults));
+      const children = stay.children ?? 0;
+      p.set("children", String(children));
+      // Every child's age is asked for. Those of the shared link serve where the number fits; otherwise a school child.
+      const known = info.stay.childAges;
+      if (children) p.set("childrenAges", Array.from({ length: children }, (_, i) => String(known.length === children ? known[i] : 10)).join(","));
+      else p.delete("childrenAges");
       break;
     }
     case "novasol": {

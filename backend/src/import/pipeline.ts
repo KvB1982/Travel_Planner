@@ -6,7 +6,7 @@ import { positionFitsCountry } from "./country.js";
 import type { Extractor, ReviewSummarizer } from "./extract.js";
 import { looksBlocked, UnsafeUrlError, type PageFetcher } from "./fetch.js";
 import { emptyProfile, fillPercent, mergeProfiles, type Profile } from "./profile.js";
-import { analyzeLink, carriesStay, embeddedTarget, nightsBetween, personsAsked, urlForStay, urlForWindow, type LinkInfo } from "./url.js";
+import { analyzeLink, carriesStay, embeddedTarget, isLoginPage, nightsBetween, personsAsked, urlForStay, urlForWindow, type LinkInfo } from "./url.js";
 
 const APPROXIMATE_POSITION = new Set(["airbnb", "vrbo"]);
 /** A title a security check left behind in place of the advert's own. */
@@ -40,6 +40,12 @@ export async function resolveLink(raw: string, fetcher: PageFetcher): Promise<Li
   for (const candidate of [page.finalUrl, ...page.redirects.toReversed()]) {
     info = analyzeLink(candidate);
     if (!info.isShortLink && info.platform !== "other") return info;
+    // A hop on the way may carry the target itself, as Holidu's link service does.
+    const carried = embeddedTarget(new URL(candidate));
+    if (carried) {
+      const target = analyzeLink(carried);
+      if (!target.isShortLink && target.platform !== "other") return target;
+    }
   }
   return analyzeLink(page.finalUrl);
 }
@@ -48,10 +54,12 @@ export async function resolveLink(raw: string, fetcher: PageFetcher): Promise<Li
  * A source that came in through a short link nobody could resolve at the time sits there as an unknown
  * platform. Once the link resolves, the source takes its real platform, number and address, so prices can be asked.
  */
-export async function settleSource<S extends { id: string; listingId: string; platform: string; url: string; externalId: string | null; canonicalUrl: string }>(db: Db, fetcher: PageFetcher, source: S): Promise<S> {
+export async function settleSource<S extends { id: string; listingId: string; platform: string; url: string; externalId: string | null; canonicalUrl: string }>(db: Db, fetcher: PageFetcher, source: S, /** The address the device ended up on, when it opened the link. */ opened?: string): Promise<S> {
   try {
     if (source.platform !== "other" || !analyzeLink(source.url).isShortLink) return source;
-    const link = await resolveLink(source.url, fetcher);
+    // Where the device landed says it best: some short links lead on only by script, which the server does not run.
+    const seen = opened ? analyzeLink(opened) : null;
+    const link = seen && !seen.isShortLink && seen.platform !== "other" ? seen : await resolveLink(source.url, fetcher);
     if (link.platform === "other") return source;
     const [taken] = await db.select({ id: listingSources.id }).from(listingSources).where(and(eq(listingSources.platform, link.platform), eq(listingSources.externalId, link.externalId))).limit(1);
     if (taken) return source;
@@ -94,8 +102,14 @@ function seedProfile(link: LinkInfo): Profile {
  * Register a shared link in a trip. Returns at once; reading the page happens
  * in `processImport`, so the candidate is visible to everyone immediately.
  */
+/** The link leads to a sign-in page instead of an advert. */
+export class LoginPageError extends Error {
+  override name = "LoginPageError";
+}
+
 export async function startImport(deps: ImportDeps, input: { tripId: string; userId: string; url: string }): Promise<StartedImport> {
   const link = await resolveLink(input.url, deps.fetcher);
+  if (isLoginPage(link.canonicalUrl)) throw new LoginPageError();
   const { db } = deps;
 
   const [existing] = await db
@@ -277,6 +291,12 @@ export async function processImport(
       return;
     }
     const blocks = extractBlocks(html);
+    if (isLoginPage(input.openedUrl ?? "") || (input.link.platform === "other" && isLoginPage(input.link.canonicalUrl))) {
+      // A sign-in page is nobody's advert: nothing of it is taken over.
+      console.warn(`import ${input.link.platform}/${input.link.externalId}: page is a sign-in page, nothing taken over`);
+      await setCandidate({ importStatus: "failed", importNote: "Der Link führt auf eine Anmeldeseite statt auf das Angebot. Bitte das Angebot von der Angebotsseite der Plattform aus neu teilen." });
+      return;
+    }
     // Shape of what arrived, for diagnosis; never content.
     console.info(
       `import ${input.link.platform}/${input.link.externalId}${secondary ? " (further source)" : ""}: ${fromDevice ? "device" : "server"} html ${html.length} bytes, json-ld ${blocks.jsonLd.length}, state [${Object.keys(blocks.state).join(",")}], text ${blocks.text.length}, photos ${blocks.photos.length}, reviews ${blocks.reviews.length}, captured ${blocks.captured.total} marked ${blocks.captured.marked}, review blocks ${blocks.capturedReviews.length}`,

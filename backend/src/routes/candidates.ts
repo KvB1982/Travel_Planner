@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { AppContext } from "../app.js";
 import { aiUsage, comments, dateOptions, listings, listingSources, priceSnapshots, sourceSuggestions, tripCriteria, tripListings, tripMembers, tripRankings, trips, users, votes } from "../db/schema.js";
 import { fillPercent, mergeProfiles, profileSchema } from "../import/profile.js";
-import { chooseStay, inWindow, processImport, resolveLink, settleSource, startImport, tripStay } from "../import/pipeline.js";
+import { chooseStay, inWindow, LoginPageError, processImport, resolveLink, settleSource, startImport, tripStay } from "../import/pipeline.js";
 import { advertsOwn, coverOf, photoKey } from "../import/blocks.js";
 import { analyzeLink, carriesStay, nightsBetween, urlForStay, urlForWindow } from "../import/url.js";
 import { compare } from "../compare.js";
@@ -48,7 +48,7 @@ function reviewsFor(listing: typeof listings.$inferSelect | undefined, platform:
  * Whether asking the server is pointless for prices and availability: the platform refused it before,
  * or it is one of those that put the price for a stay into the page only in the visitor's browser.
  */
-const RENDERED_PRICES = new Set(["airbnb", "vrbo", "casamundo", "check24", "novasol"]);
+const RENDERED_PRICES = new Set(["airbnb", "vrbo", "casamundo", "check24", "novasol", "holidu"]);
 function onlyTheDeviceSeesPrices(source: { platform: string; fetchNote: string | null }): boolean {
   return source.fetchNote === "blocked" || source.fetchNote === "device" || RENDERED_PRICES.has(source.platform);
 }
@@ -85,6 +85,7 @@ export function candidateRoutes(app: FastifyInstance, ctx: AppContext): void {
     try {
       started = await startImport(importDeps, { tripId, userId: uid, url: body.url });
     } catch (err) {
+      if (err instanceof LoginPageError) throw new HttpError(422, "login_page", "Der Link führt auf eine Anmeldeseite statt auf das Angebot. Bitte das Angebot von der Angebotsseite der Plattform aus teilen.");
       throw new HttpError(422, "link_unreadable", err instanceof Error && err.name === "UnsafeUrlError" ? "Dieser Link kann nicht abgerufen werden." : "Der Link konnte nicht gelesen werden.");
     }
 
@@ -125,7 +126,7 @@ export function candidateRoutes(app: FastifyInstance, ctx: AppContext): void {
     await spend(uid, "reading");
     const sources = await db.select().from(listingSources).where(eq(listingSources.listingId, candidate.listingId)).orderBy(asc(listingSources.createdAt));
     const found = body.sourceId ? sources.find((s) => s.id === body.sourceId) : sources[0];
-    const source = found && (await settleSource(db, ctx.fetcher, found));
+    const source = found && (await settleSource(db, ctx.fetcher, found, body.url));
     if (!source) throw new HttpError(body.sourceId ? 404 : 409, body.sourceId ? "not_found" : "no_source", body.sourceId ? "Diese Quelle gehört nicht zum Angebot." : "Zu diesem Angebot gibt es keinen Link.");
     // The shared link keeps the dates and party; an app short link carries nothing, so its resolved form is used.
     const shared = analyzeLink(source.url);

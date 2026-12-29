@@ -101,3 +101,15 @@ describe("urlForStay", () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({ start: "14-08-2027", nights: "7", adult: "4", child: "4" });
   });
 });
+
+describe("Holidu", () => {
+  const shared = "https://holidu.go.link/fincamallorca.de/d/49473018?adults=4&childrenAges=5,7,9,11&checkin=2027-08-18&children=4&checkout=2027-08-28&adj_redirect=https://www.fincamallorca.de/d/49473018?checkin%3D2027-08-18%26checkout%3D2027-08-28%26adults%3D4%26children%3D4%26childrenAges%3D5%252C7%252C9%252C11";
+  it("finds the advert behind its link service and asks for the trip's dates", () => {
+    const target = embeddedTarget(new URL(shared))!;
+    const info = analyzeLink(target);
+    expect(info).toMatchObject({ platform: "holidu", externalId: "49473018", canonicalUrl: "https://www.fincamallorca.de/d/49473018", stay: { startDate: "2027-08-18", endDate: "2027-08-28", adults: 4, children: 4, childAges: [5, 7, 9, 11] } });
+    const asked = new URL(urlForStay(info, { startDate: "2027-08-14", endDate: "2027-08-21", adults: 4, children: 4 })).searchParams;
+    expect(Object.fromEntries(asked)).toEqual({ checkin: "2027-08-14", checkout: "2027-08-21", adults: "4", children: "4", childrenAges: "5,7,9,11" });
+    expect(analyzeLink("https://link.holidu.com/pCVYgK").isShortLink).toBe(true);
+  });
+});
