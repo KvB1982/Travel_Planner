@@ -121,6 +121,22 @@ public struct InviteLink: Equatable, Sendable {
 }
 
 public enum LinkFinder {
+    /// Whether an address belongs to a link shortener, as apps use when sharing: it names no advert by itself.
+    /// The same services the server knows.
+    public static func isShortLink(_ url: URL) -> Bool {
+        let host = (url.host() ?? "").lowercased()
+        return ["abnb.me", "t.vrbo.io", "bit.ly", "tinyurl.com", "c.24.de", "link.holidu.com"].contains(host)
+            || [".onelink.me", ".app.link", ".page.link", ".go.link"].contains { host.hasSuffix($0) }
+    }
+
+    /// Whether opening a short link ended somewhere other than an advert: still at the shortener, in the App Store,
+    /// or on a portal's start page, where links lead that have expired.
+    public static func isDeadEnd(_ url: URL) -> Bool {
+        if isShortLink(url) || url.scheme != "https" && url.scheme != "http" { return true }
+        if ["apps.apple.com", "itunes.apple.com", "play.google.com"].contains((url.host() ?? "").lowercased()) { return true }
+        return ["", "/", "/app", "/app/"].contains(url.path())
+    }
+
     /// Whether an address leads to a sign-in page instead of an advert, such as `accounts.check24.com/login`.
     /// Portals send there when a link needs an account; importing it would only store the sign-in form.
     public static func isSignInPage(_ url: URL) -> Bool {

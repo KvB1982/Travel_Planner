@@ -335,7 +335,7 @@ struct BackgroundReader: ViewModifier {
         guard let captured = try? await page.capture(quick: true), captured.html.count >= 500, !captured.lean else { return false }
         if await page.isChallenge() { return false }
         do {
-            try await backend.capture(candidateId: check.candidateId, html: captured.html, sourceId: nil, forTrip: true, url: address, dateOptionId: nil)
+            try await backend.capture(candidateId: check.candidateId, html: captured.html, sourceId: nil, forTrip: true, url: page.openedAddress(for: address), dateOptionId: nil)
             WebPage.log.info("Neues Angebot \(platform, privacy: .public): Preis für den Reisezeitraum gelesen")
             return true
         } catch {

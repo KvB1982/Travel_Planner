@@ -188,13 +188,13 @@ struct CaptureView: View {
         Task {
             do {
                 if let stay {
-                    try await backend.captureStay(candidateId: candidateID, html: captured.html, url: source.url,
+                    try await backend.captureStay(candidateId: candidateID, html: captured.html, url: page.openedAddress(for: source.url),
                                                   startDate: stay.start, endDate: stay.end)
                 } else {
                     // For a check of the trip the address asked for goes along, not where the site redirected to: only
                     // it is sure to carry the dates. In the automatic run nobody changed the dates on the page.
                     try await backend.capture(candidateId: candidateID, html: captured.html, sourceId: sourceID, forTrip: forTrip,
-                                              url: forTrip && automatic ? source.url : (page.advertURL ?? source.url), dateOptionId: dateOptionID)
+                                              url: forTrip && automatic ? page.openedAddress(for: source.url) : (page.advertURL ?? source.url), dateOptionId: dateOptionID)
                 }
                 model.dataChanged()
                 onSent(captured.pictures, captured.reviews)
@@ -664,7 +664,8 @@ final class WebPage: NSObject, WKNavigationDelegate {
         isLoading = true
         requested = url
         guard Self.isCheck24(url) else {
-            webView.customUserAgent = nil
+            // A phone is sent on from a short link to the App Store; a computer gets the advert's page.
+            webView.customUserAgent = LinkFinder.isShortLink(url) ? Self.desktopAgent : nil
             webView.load(URLRequest(url: url))
             return
         }
@@ -892,6 +893,7 @@ final class WebPage: NSObject, WKNavigationDelegate {
     /// not browsed and no photos are sent, so the stored ones stay as they are.
     /// `maxPictures` ends the browsing once that many photos of the gallery are in; nil reads them all.
     func capture(quick: Bool = false, gallery readGallery: Bool = true, maxPictures: Int? = nil) async throws -> Captured {
+        try await followShortLink()
         let site = webView.url
         var captured = try await read(quick: quick, gallery: readGallery, maxPictures: maxPictures)
         captured.lean = Self.isLeanCheck24(captured.html, url: site)
@@ -1015,7 +1017,30 @@ final class WebPage: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { isLoading = true }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
-        if advertURL == nil { advertURL = webView.url?.absoluteString }
+        // A shortener that leads on by script counts as finished once before the advert does.
+        if advertURL.flatMap(URL.init(string:)).map(LinkFinder.isShortLink) ?? true { advertURL = webView.url?.absoluteString }
+    }
+
+    /// The address to name to the server along with a page opened as `asked`. For a price check that is the address
+    /// asked for, since only it is sure to carry the trip's dates. A short link says nothing, so there it is where the
+    /// page ended up.
+    func openedAddress(for asked: String) -> String {
+        guard let url = URL(string: asked), LinkFinder.isShortLink(url) else { return asked }
+        return advertURL ?? asked
+    }
+
+    /// After a short link: waits until the page has moved on to the advert and notes its address. Throws when it
+    /// ended elsewhere, so an App Store or start page is never sent as the advert.
+    private func followShortLink() async throws {
+        guard let requested, LinkFinder.isShortLink(requested) else { return }
+        for _ in 0..<16 where isLoading || webView.url.map(LinkFinder.isShortLink) ?? true {
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        guard let landed = webView.url, !LinkFinder.isDeadEnd(landed) else {
+            Self.log.info("Kurzlink führte zu keinem Inserat")
+            throw APIError(status: 0, code: "short_link", message: "Der Kurzlink führt nicht auf das Inserat. Öffne das Inserat hier auf der Seite selbst und tippe dann auf „Übernehmen“.")
+        }
+        advertURL = landed.absoluteString
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { isLoading = false }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { isLoading = false }

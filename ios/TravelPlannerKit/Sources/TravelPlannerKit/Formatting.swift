@@ -65,6 +65,7 @@ public enum Format {
         case "check24": "Check24"
         case "casamundo": "Casamundo"
         case "booking": "Booking.com"
+        case "holidu": "Holidu"
         default: "Andere Seite"
         }
     }

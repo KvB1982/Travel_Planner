@@ -1370,4 +1370,16 @@ final class Check24PictureTests: XCTestCase {
         XCTAssertTrue(byId.isBy(userId: "u1", name: "Someone else"))
         XCTAssertFalse(byId.isBy(userId: "u2", name: "Anna"))
     }
+
+    func testShortLinksAndWhereTheyEnd() {
+        let short = ["https://hmwy.onelink.me/hD4t/2q1msfos", "https://link.holidu.com/abc", "https://abnb.me/x", "https://c.24.de/x"]
+        for text in short { XCTAssertTrue(LinkFinder.isShortLink(URL(string: text)!), text); XCTAssertTrue(LinkFinder.isDeadEnd(URL(string: text)!), text) }
+        for text in ["https://apps.apple.com/de/app/id1", "https://www.fewo-direkt.de/", "https://www.stayz.com.au/app?onelink_id=hD4t"] {
+            XCTAssertFalse(LinkFinder.isShortLink(URL(string: text)!), text); XCTAssertTrue(LinkFinder.isDeadEnd(URL(string: text)!), text)
+        }
+        for text in ["https://www.fewo-direkt.de/ferienwohnung-ferienhaus/p123456?chkin=2027-05-15", "https://www.fincamallorca.de/d/12345678?checkin=2027-05-15"] {
+            XCTAssertFalse(LinkFinder.isShortLink(URL(string: text)!), text); XCTAssertFalse(LinkFinder.isDeadEnd(URL(string: text)!), text)
+        }
+        XCTAssertEqual(Format.platformName("holidu"), "Holidu")
+    }
 }

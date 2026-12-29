@@ -705,7 +705,7 @@ struct CandidateListView: View {
                 guard captured.html.count >= 500, !captured.lean else { failed += 1; evaluating[check.candidateId] = nil; continue }
                 // The address asked for, not where the site redirected to: only it is sure to carry the dates of the trip.
                 try await backend.capture(candidateId: check.candidateId, html: captured.html, sourceId: nil, forTrip: true,
-                                          url: address, dateOptionId: periodID)
+                                          url: hiddenPage.openedAddress(for: address), dateOptionId: periodID)
                 done += 1
                 evaluating[check.candidateId] = .now
                 model.dataChanged()
